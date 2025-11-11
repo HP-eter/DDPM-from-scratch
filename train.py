@@ -59,11 +59,12 @@ def train(
         running = 0.0
         steps = 0
 
-        for imgs, _ in pbar:
+        for imgs, labels in pbar:
             imgs = imgs.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
 
             t = torch.randint(0, T, (imgs.size(0),), device=device, dtype=torch.long)
-            loss = ddpm_loss(model, imgs, t, T=T)
+            loss = ddpm_loss(model, imgs, t, y=labels, T=T, p_uncond=0.1)
 
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
@@ -79,12 +80,14 @@ def train(
         val_loss = 0.0
         n = 0
         with torch.no_grad():
-            for imgs, _ in val_loader:
+            for imgs, labels in val_loader:
                 imgs = imgs.to(device, non_blocking=True)
+                labels = labels.to(device, non_blocking=True)
                 t = torch.randint(
                     0, T, (imgs.size(0),), device=device, dtype=torch.long
                 )
-                loss = ddpm_loss(model, imgs, t, T=T)
+                # No dropouts in val
+                loss = ddpm_loss(model, imgs, t, y=labels, T=T, p_uncond=0.0)
                 b = imgs.size(0)
                 val_loss += loss.item() * b
                 n += b
@@ -104,7 +107,6 @@ def train(
 def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # Dataset: on utilise train + test puis split train/val
     ds_train = MNISTDataset(root=Path("data/mnist"), train=True, download=True)
     ds_test = MNISTDataset(root=Path("data/mnist"), train=False, download=True)
     full_ds = ConcatDataset([ds_train, ds_test])
@@ -116,10 +118,20 @@ def main():
     train_ds, val_ds = random_split(full_ds, [train_len, val_len])
 
     train_loader = DataLoader(
-        train_ds, batch_size=128, shuffle=True, num_workers=2, pin_memory=True
+        train_ds,
+        batch_size=128,
+        shuffle=True,
+        num_workers=2,
+        pin_memory=True,
+        drop_last=True,
     )
     val_loader = DataLoader(
-        val_ds, batch_size=256, shuffle=False, num_workers=2, pin_memory=True
+        val_ds,
+        batch_size=256,
+        shuffle=False,
+        num_workers=2,
+        pin_memory=True,
+        drop_last=True,
     )
 
     model = SimpleUnet()
@@ -133,7 +145,7 @@ def main():
         lr=1e-4,
         T=1000,
         warmup_ratio=0.1,
-        ckpt_path="checkpoints/best_model.pt",
+        ckpt_path="checkpoints/mnist_model_cfg.pt",
     )
 
 

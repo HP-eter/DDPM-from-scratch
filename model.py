@@ -26,10 +26,20 @@ class Dense(nn.Module):
 
 
 class SimpleUnet(nn.Module):
-    def __init__(self, channels=[32, 64, 128, 256], embed_dim=256):
+    """
+    Time and label conditioned U-Net
+    """
+
+    def __init__(self, channels=[32, 64, 128, 256], embed_dim=256, num_classes=10):
         super().__init__()
         self.embed = nn.Sequential(
             GaussianFourrierProjection(embed_dim), nn.Linear(embed_dim, embed_dim)
+        )
+        # label embeddings: classes 0..9 plus a learned null token at index num_classes
+        self.num_classes = num_classes
+        self.null_label_id = num_classes
+        self.label_emb = nn.Embedding(
+            num_embeddings=num_classes + 1, embedding_dim=embed_dim
         )
 
         # U-Net Encoding
@@ -104,9 +114,26 @@ class SimpleUnet(nn.Module):
 
         self.act = lambda x: x * torch.sigmoid(x)  # swich activation
 
-    def forward(self, x, t):
-        embed = self.embed(t)
-        embed = self.act(embed)
+    def forward(self, x, t, y=None):
+        B = x.shape[0]
+        # t en float (B,) — accepte scalaire
+        t = t.to(x.device, torch.float32).flatten()
+        if t.numel() == 1:
+            t = t.expand(B)
+        assert t.numel() == B, f"t size {t.numel()} != batch {B}"
+        # y en long (B,) — accepte None ou scalaire
+        y = (
+            torch.full((B,), self.null_label_id, device=x.device, dtype=torch.long)
+            if y is None
+            else y.to(x.device, torch.long).flatten()
+        )
+        if y.numel() == 1:
+            y = y.expand(B)
+        assert y.numel() == B, f"y size {y.numel()} != batch {B}"
+
+        embed_t = self.embed(t)  # (B, embed_dim)
+        embed_y = self.label_emb(y)  # (B, embed_dim)
+        embed = self.act(embed_t + embed_y)
 
         # Downsampling
         h1 = self.conv1(x)
